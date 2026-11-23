@@ -1,3 +1,10 @@
+## 0.5.7 (2026-11-23)
+
+### Bug Fixes
+
+- fixed snapshot weightings after multi index
+- fixed snapshot weightings after multi index
+
 ## 0.5.6 (2026-11-20)
 
 ### Bug Fixes
