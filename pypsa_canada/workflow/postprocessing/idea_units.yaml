@@ -1,0 +1,21 @@
+# Family defaults apply to all descendants separated by "|".
+# More specific entries in the override file take precedence.
+remove_duplicates: true
+Emissions: tCO2
+Total System Cost: "$/yr"
+Capacity|Electricity|Peak Demand|Level: MW
+Demand: MWh
+Total generation capacity: MW
+New generation capacity: MW
+Retired generation capacity: MW
+Total transmission capacity: MW
+New transmission capacity: MW
+Retired transmission capacity: MW
+Dispatch: MWh
+Curtailment: MWh
+Transmission flow: MWh
+Capital costs: "$/yr"
+FO&M costs: "$/yr"
+Carbon price: "$/yr"
+Fuel costs: "$/yr"
+VO&M costs: "$/yr"

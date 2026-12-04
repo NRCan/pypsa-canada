@@ -155,6 +155,55 @@ pixi run -e dev pypsa_canada run -f "config\minimal_model.yaml"
 (env)  >> pypsa_canada run -f config\minimal_model.yaml --unlock
 ```
 
+## IDEA output units
+
+The packaged [default unit configuration](pypsa_canada/workflow/postprocessing/idea_units.yaml) lists
+IDEA variable families, preserving MW, MWh, tCO2 and `$` by default.
+To change units, create an override YAML containing the families or specific
+variables you want to change:
+
+```yaml
+Total generation capacity: GW
+Dispatch: TWh
+Emissions: MtCO2
+Capital costs: million_CAD
+# Optional exception for wind:
+Dispatch|Electricity|Wind|Onshore: GWh
+```
+
+`Curtailed_Energy` is exported as `Curtailment|Electricity|<technology>`,
+in MWh by default. Set `Curtailment: GWh` in the override to change its units.
+
+`Peak_Load` is exported as `Capacity|Electricity|Peak Demand|Level` in MW.
+Override that exact name to use GW. Older summary files that mislabeled peak
+load as MWh are corrected to MW with a warning during export.
+
+Point to it in your scenario configuration:
+
+```yaml
+postprocess:
+  idea_units_override: "data/units/idea_units_override.yaml"
+```
+
+Paths are relative to the workflow/CLI working directory. An empty override (`{}`)
+uses all defaults; an [example override](example/data/units/idea_units_override.yaml)
+is provided. This applies to workflow exports, `postprocess`, and `export-idea`.
+Omitting `postprocess` or leaving it empty uses the defaults too. An absent,
+null, or empty-string `idea_units_override` disables overrides and file copying.
+When configured, the override file is copied into the results folder as
+`data/units/idea_units_override.yaml`, preserving its comments. Each export refreshes that
+copy from the configured source; a source already at that location is left intact.
+Pint converts both `Value` and `Unit`; incompatible or unknown units raise errors.
+The longest matching `|`-separated prefix wins: a specific technology overrides
+`Dispatch|Electricity`, which overrides `Dispatch`. Matching is case-sensitive
+and respects segment boundaries. Custom technologies and transmission labels
+inherit family units too. Variables without a matching family retain their
+source units with a warning.
+Use Pint unit expressions such as `GWh`. Additional units are `tCO2`, `ktCO2`,
+`MtCO2`, `CAD`, `million_CAD`, and `billion_CAD`. `$` means CAD; conversions do
+not perform currency exchange or inflation adjustment. CO2 mass is a separate
+dimension, so use `MtCO2`, not `Mt`.
+
 ## Developers
 Pre-commit hooks are used within this project. The pre-commit hooks will be enforced through a pipeline during the pull request (PR). If it fails, the PR will be rejected. To validate if your changes are meeting the minimum standard, you should execute the following. If there are any issues, resolve them and commit again.
 ```bash

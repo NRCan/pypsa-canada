@@ -5,8 +5,8 @@ This module executes all postprocessing steps:
 1. Post-process planning results
 2. Post-process dispatch results
 3. Create combined summary CSV
-4. Export to IDEA format (if configured)
-5. Generate corridor utilization maps
+4. Export to IDEA format (default; use --skip-export to disable)
+5. Generate corridor utilization maps (use --skip-maps to disable)
 
 Usage:
     pypsa_canada postprocess --run-dir results/minimal_model-2021-2050/run_2026-05-06_17-33
@@ -23,6 +23,25 @@ from pathlib import Path
 
 import click
 import yaml
+
+
+class DictNamespace:
+    """A namespace that supports both attribute and dictionary access."""
+
+    def __init__(self, **kwargs):
+        self.__dict__.update(kwargs)
+
+    def __getitem__(self, key):
+        return self.__dict__[key]
+
+    def __setitem__(self, key, value):
+        self.__dict__[key] = value
+
+    def __contains__(self, key):
+        return key in self.__dict__
+
+    def get(self, key, default=None):
+        return self.__dict__.get(key, default)
 
 
 def _run_snakemake_script(script: Path, snakemake: types.SimpleNamespace):
@@ -51,7 +70,9 @@ def _run_snakemake_script(script: Path, snakemake: types.SimpleNamespace):
             sys.path.pop(0)
 
 
-def _ensure_postprocess_outputs(run_dir: Path, config: dict, result_type: str):
+def _ensure_postprocess_outputs(
+    run_dir: Path, config: dict, result_type: str, force: bool = False
+):
     """Create post-process outputs from solved networks when they are missing."""
     planning_dir = run_dir / "post_process_planning"
     dispatch_dir = run_dir / "post_process_dispatch"
@@ -61,7 +82,7 @@ def _ensure_postprocess_outputs(run_dir: Path, config: dict, result_type: str):
 
     script_root = Path(__file__).parent.parent / "workflow" / "scripts"
 
-    if not planning_summary.exists():
+    if force or not planning_summary.exists():
         solved_planning = run_dir / "planning_solved_network"
         if not solved_planning.exists():
             raise click.ClickException(
@@ -78,7 +99,7 @@ def _ensure_postprocess_outputs(run_dir: Path, config: dict, result_type: str):
             script_root / "post_process_planning.py", planning_snakemake
         )
 
-    if not dispatch_summary.exists():
+    if force or not dispatch_summary.exists():
         solved_dispatch = run_dir / "dispatch_solved_network"
         if not solved_dispatch.exists():
             raise click.ClickException(
@@ -138,16 +159,23 @@ def _resolve_config_path(run_dir: Path, config_path: str | None) -> Path:
     help="Override result_type (default: read from config or 'Provincial').",
 )
 @click.option(
+    "--force",
+    is_flag=True,
+    help="Recompute planning and dispatch summaries from solved networks.",
+)
+@click.option(
     "--skip-export",
     is_flag=True,
-    help="Skip IDEA export step.",
+    help="Skip IDEA export step (export is enabled by default).",
 )
 @click.option(
     "--skip-maps",
     is_flag=True,
     help="Skip corridor map generation.",
 )
-def generate_postprocess(run_dir, config_path, result_type, skip_export, skip_maps):
+def generate_postprocess(
+    run_dir, config_path, result_type, force, skip_export, skip_maps
+):
     """
     Run the complete postprocess chain on a results folder.
 
@@ -155,8 +183,8 @@ def generate_postprocess(run_dir, config_path, result_type, skip_export, skip_ma
     1. Post-process planning results
     2. Post-process dispatch results
     3. Create combined summary CSV
-    4. Export to IDEA format (if configured and not skipped)
-    5. Generate corridor utilization maps (if not skipped)
+    4. Export to IDEA format (enabled by default; use --skip-export to disable)
+    5. Generate corridor utilization maps (use --skip-maps to disable)
     """
     run_dir = Path(run_dir or ".").resolve()
     if not run_dir.exists():
@@ -169,7 +197,7 @@ def generate_postprocess(run_dir, config_path, result_type, skip_export, skip_ma
     with open(config_file) as f:
         config = yaml.safe_load(f)
 
-    result_type = result_type or config.get("postprocess", {}).get(
+    result_type = result_type or (config.get("postprocess") or {}).get(
         "result_type", "Provincial"
     )
 
@@ -177,7 +205,7 @@ def generate_postprocess(run_dir, config_path, result_type, skip_export, skip_ma
 
     # Step 1 & 2: Ensure post_process_planning and post_process_dispatch outputs exist
     click.echo("Step 1-2: Processing planning and dispatch results...")
-    _ensure_postprocess_outputs(run_dir, config, result_type)
+    _ensure_postprocess_outputs(run_dir, config, result_type, force=force)
 
     # Step 3: Create summary
     click.echo("Step 3: Creating combined summary CSV...")
@@ -191,23 +219,24 @@ def generate_postprocess(run_dir, config_path, result_type, skip_export, skip_ma
         ),
         params=types.SimpleNamespace(
             result_type=result_type,
+            scenario_name=(config.get("run") or {}).get("name"),
         ),
         config=config,
         log=[str(run_dir / "logs" / "create_summary_cli.log")],
     )
     _run_snakemake_script(script_root / "create_summary.py", summary_snakemake)
-    click.echo(f"✓ Summary created: {run_dir / 'results_summary.csv'}")
+    click.echo(f"[OK] Summary created: {run_dir / 'results_summary.csv'}")
 
-    # Step 4: Export to IDEA format (if configured)
-    export_format = config.get("postprocess", {}).get("export_format")
-    if not skip_export and export_format == "idea":
+    # Step 4: Export to IDEA format (enabled by default)
+    if not skip_export:
         click.echo("Step 4: Exporting to IDEA format...")
         idea_snakemake = types.SimpleNamespace(
-            input=types.SimpleNamespace(
+            input=DictNamespace(
+                summary_csv=str(run_dir / "results_summary.csv"),
                 planning_dir=str(run_dir / "post_process_planning"),
                 dispatch_dir=str(run_dir / "post_process_dispatch"),
             ),
-            output=types.SimpleNamespace(
+            output=DictNamespace(
                 idea_output=str(run_dir / "idea_outputs.csv"),
             ),
             params=types.SimpleNamespace(
@@ -217,11 +246,9 @@ def generate_postprocess(run_dir, config_path, result_type, skip_export, skip_ma
             log=[str(run_dir / "logs" / "export_idea_cli.log")],
         )
         _run_snakemake_script(script_root / "export_idea.py", idea_snakemake)
-        click.echo(f"✓ IDEA export created: {run_dir / 'idea_outputs.csv'}")
-    elif skip_export:
-        click.echo("Step 4: Skipping IDEA export (--skip-export flag)")
+        click.echo(f"[OK] IDEA export created: {run_dir / 'idea_outputs.csv'}")
     else:
-        click.echo(f"Step 4: Skipping IDEA export (export_format={export_format})")
+        click.echo("Step 4: Skipping IDEA export (--skip-export flag)")
 
     # Step 5 & 6: Generate corridor maps
     if not skip_maps:
@@ -234,11 +261,11 @@ def generate_postprocess(run_dir, config_path, result_type, skip_export, skip_ma
             maps_dir.mkdir(exist_ok=True)
 
             planning_map_snakemake = types.SimpleNamespace(
-                input=types.SimpleNamespace(
+                input=DictNamespace(
                     planning_solved_network=str(solved_planning),
                     post_process_planning=str(run_dir / "post_process_planning"),
                 ),
-                output=types.SimpleNamespace(
+                output=DictNamespace(
                     planning_corridor_map=str(
                         maps_dir / "planning_corridor_utilization_map.html"
                     ),
@@ -246,6 +273,7 @@ def generate_postprocess(run_dir, config_path, result_type, skip_export, skip_ma
                         maps_dir / "planning_corridor_utilization_map_summary.csv"
                     ),
                 ),
+                params=types.SimpleNamespace(type="planning"),
                 config=config,
                 log=[str(run_dir / "logs" / "plot_planning_corridor_map_cli.log")],
             )
@@ -253,7 +281,7 @@ def generate_postprocess(run_dir, config_path, result_type, skip_export, skip_ma
                 script_root / "plot_corridor_map.py", planning_map_snakemake
             )
             click.echo(
-                f"✓ Planning corridor map created: {maps_dir / 'planning_corridor_utilization_map.html'}"
+                f"[OK] Planning corridor map created: {maps_dir / 'planning_corridor_utilization_map.html'}"
             )
         else:
             click.echo(
@@ -266,13 +294,13 @@ def generate_postprocess(run_dir, config_path, result_type, skip_export, skip_ma
             maps_dir.mkdir(exist_ok=True)
 
             dispatch_map_snakemake = types.SimpleNamespace(
-                input=types.SimpleNamespace(
+                input=DictNamespace(
                     planning_solved_network=str(solved_planning),
                     dispatch_solved_network=str(solved_dispatch),
                     post_process_planning=str(run_dir / "post_process_planning"),
                     post_process_dispatch=str(run_dir / "post_process_dispatch"),
                 ),
-                output=types.SimpleNamespace(
+                output=DictNamespace(
                     dispatch_corridor_map=str(
                         maps_dir / "dispatch_corridor_utilization_map.html"
                     ),
@@ -280,6 +308,7 @@ def generate_postprocess(run_dir, config_path, result_type, skip_export, skip_ma
                         maps_dir / "dispatch_corridor_utilization_map_summary.csv"
                     ),
                 ),
+                params=types.SimpleNamespace(type="dispatch"),
                 config=config,
                 log=[str(run_dir / "logs" / "plot_dispatch_corridor_map_cli.log")],
             )
@@ -287,7 +316,7 @@ def generate_postprocess(run_dir, config_path, result_type, skip_export, skip_ma
                 script_root / "plot_corridor_map.py", dispatch_map_snakemake
             )
             click.echo(
-                f"✓ Dispatch corridor map created: {maps_dir / 'dispatch_corridor_utilization_map.html'}"
+                f"[OK] Dispatch corridor map created: {maps_dir / 'dispatch_corridor_utilization_map.html'}"
             )
         else:
             if not solved_dispatch.exists():
@@ -301,4 +330,4 @@ def generate_postprocess(run_dir, config_path, result_type, skip_export, skip_ma
     else:
         click.echo("Steps 5-6: Skipping corridor maps (--skip-maps flag)")
 
-    click.echo("\n✓ Complete postprocess chain finished successfully!")
+    click.echo("\n[OK] Complete postprocess chain finished successfully!")

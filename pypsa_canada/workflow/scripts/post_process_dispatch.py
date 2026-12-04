@@ -53,7 +53,7 @@ output_dir = (
 )
 
 # ── Configuration ──
-result_type = config.get("postprocess", {}).get("result_type", "Provincial")
+result_type = (config.get("postprocess") or {}).get("result_type", "Provincial")
 run_name = config.get("run", {}).get("name", "default")
 model_name = f"PyPSA-Canada_{run_name}"
 scenario_name = run_name

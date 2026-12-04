@@ -197,7 +197,7 @@ def format_annual_data(
 
 def calc_annual(n, year, agg, planning, templates, model_name, scenario_name):
     """
-    Calculate annual metrics for generators, storage units, transmission and loads.
+    Calculate annual metrics for generators, stores, storage units, transmission and loads.
 
     Parameters
     ----------
@@ -219,12 +219,14 @@ def calc_annual(n, year, agg, planning, templates, model_name, scenario_name):
     if planning:
         generators = n.generators.copy()[n.get_active_assets("Generator", year)]
         storage_units = n.storage_units.copy()[n.get_active_assets("StorageUnit", year)]
+        stores = n.stores.copy()[n.get_active_assets("Store", year)]
         lines = n.lines.copy()[n.get_active_assets("Line", year)]
         links = n.links.copy()[n.get_active_assets("Link", year)]
         weightings = n.snapshot_weightings.copy().loc[year]["objective"].fillna(0)
     else:
         generators = n.generators.copy()
         storage_units = n.storage_units.copy()
+        stores = n.stores.copy()
         lines = n.lines.copy()
         links = n.links.copy()
 
@@ -401,6 +403,25 @@ def calc_annual(n, year, agg, planning, templates, model_name, scenario_name):
                 var_cost_result,
             ]
         )
+    # ── STORE ──
+    template = (
+        templates["store_template"].copy().reindex(stores.index).dropna(how="all")
+    )
+    if not template.empty:
+        store_weights = n.snapshot_weightings["objective"]
+        if planning:
+            store_weights = store_weights.loc[year]
+        for statistic, parameter in [
+            (stats.supply, "Store_Out"),
+            (stats.withdrawal, "Store_In"),
+        ]:
+            hourly_store = statistic(
+                comps="Store", groupby=False, aggregate_time=False
+            ).reindex(stores.index)
+            if planning:
+                hourly_store = hourly_store[year]
+            annual_store = hourly_store.multiply(store_weights, axis=1).sum(axis=1)
+            result = pd.concat([result, _fmt(template, annual_store, parameter, "MWh")])
 
     # ── STORAGE UNITS ──
     comp = "StorageUnit"
@@ -646,7 +667,7 @@ def calc_annual(n, year, agg, planning, templates, model_name, scenario_name):
     hourly_loads = hourly_loads.T
 
     annual_load = _fmt(template, hourly_loads.sum(axis=1), "Annual_Load", "MWh")
-    peak_load = _fmt(template, hourly_loads.max(axis=1), "Peak_Load", "MWh")
+    peak_load = _fmt(template, hourly_loads.max(axis=1), "Peak_Load", "MW")
     result = pd.concat([result, annual_load, peak_load])
 
     return result.fillna(0)

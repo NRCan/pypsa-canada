@@ -3,10 +3,13 @@ requires = ["setuptools>=64", "setuptools_scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["pypsa_canada"]
+include = ["pypsa_canada", "pypsa_canada.workflow.postprocessing"]
 
 #[tool.setuptools.package-data]
 #pypsa_canada = ["workflow/**"]
+
+[tool.setuptools.package-data]
+"pypsa_canada.workflow.postprocessing" = ["idea_units.yaml"]
 
 [project]
 name = "pypsa_canada"

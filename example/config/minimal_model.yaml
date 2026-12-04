@@ -150,6 +150,7 @@ dispatch:
       enable: false
     #   maximum_soc_storage_value: 2000
 
-# postprocess:
+postprocess:
 #   result_type: "Provincial"  # "Provincial" or "Nodal"
 #   reference_scenario: 0  # 0 = auto-select (scenario with most representative days)
+  idea_units_override: "data/units/idea_units_override.yaml"

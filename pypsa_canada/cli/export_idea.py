@@ -18,18 +18,18 @@ def run_export_idea(run_dir, config_path, result_type=None, log_file=None):
     with open(config_path, encoding="utf-8") as file_handle:
         config = yaml.safe_load(file_handle)
 
-    result_type = result_type or config.get("postprocess", {}).get(
+    result_type = result_type or (config.get("postprocess") or {}).get(
         "result_type", "Provincial"
     )
 
-    idea_output = run_dir / "idea_output"
     snakemake = types.SimpleNamespace(
         input=types.SimpleNamespace(
+            summary_csv=str(run_dir / "results_summary.csv"),
             planning_dir=str(run_dir / "post_process_planning"),
             dispatch_dir=str(run_dir / "post_process_dispatch"),
         ),
         output=types.SimpleNamespace(
-            idea_output=str(idea_output),
+            idea_output=str(run_dir / "idea_outputs.csv"),
         ),
         params=types.SimpleNamespace(
             result_type=result_type,
@@ -38,10 +38,15 @@ def run_export_idea(run_dir, config_path, result_type=None, log_file=None):
         log=[str(log_file or (run_dir / "logs" / "export_idea_cli.log"))],
     )
 
+    previous_snakemake = getattr(builtins, "snakemake", None)
     builtins.snakemake = snakemake
 
     script = Path(__file__).parent.parent / "workflow" / "scripts" / "export_idea.py"
-    script_globals = {"__builtins__": __builtins__, "snakemake": snakemake}
+    script_globals = {
+        "__builtins__": __builtins__,
+        "__file__": str(script),
+        "snakemake": snakemake,
+    }
     script_path = str(script.parent)
     sys.path.insert(0, script_path)
     try:
@@ -50,6 +55,10 @@ def run_export_idea(run_dir, config_path, result_type=None, log_file=None):
             script_globals,
         )
     finally:
+        if previous_snakemake is None:
+            delattr(builtins, "snakemake")
+        else:
+            builtins.snakemake = previous_snakemake
         if sys.path and sys.path[0] == script_path:
             sys.path.pop(0)
 

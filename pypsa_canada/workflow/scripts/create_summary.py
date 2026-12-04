@@ -55,7 +55,7 @@ summary_filepath = (
     str(snakemake.output.summary_output) if snakemake is not None else None
 )
 
-reference_scenario = config.get("postprocess", {}).get("reference_scenario", 0)
+reference_scenario = (config.get("postprocess") or {}).get("reference_scenario", 0)
 
 DISPATCH_PARAMS = [
     "Annual_Generation",
@@ -72,6 +72,8 @@ DISPATCH_PARAMS = [
     "Peak_Load",
     "Solve_Time",
     "Storage_Unit_Out",
+    "Store_Out",
+    "Store_In",
     "Variable_Cost",
 ]
 
@@ -399,6 +401,112 @@ def run_all_metrics(
 # ────────────────────────────────────────────
 
 
+def total_system_cost(planning_results, dispatch_results, include_subtotals=False):
+    """
+    Calculate national annual system costs from non-overlapping cost categories.
+
+    Sum planning capital and fixed O&M costs with dispatch variable O&M and
+    fuel costs across all supplied regions and technologies. Planning inputs
+    include ``Capital_Cost``, ``Capital_Cost_Transmission``,
+    ``Other_Capacity_Costs``, ``Other_Capacity_Costs_Transmission``,
+    ``Fixed_OM_Cost`` and ``Fixed_OM_Cost_Transmission``. Dispatch inputs
+    contribute only ``Variable_Cost`` and ``Fuel_Cost``.
+
+    Parameters
+    ----------
+    planning_results : pandas.DataFrame
+        Planning summary containing Model, Scenario, Time, Parameter, Unit and
+        Value columns. May be empty.
+    dispatch_results : pandas.DataFrame
+        Dispatch summary with the same required columns. May be empty.
+    include_subtotals : bool, default False
+        Also return national capital, fixed O&M, variable O&M and fuel
+        subtotals, using distinct Total_* parameters. Missing categories
+        contribute zero for each model/scenario/year with eligible costs.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per Model, Scenario and numeric Time, with summed Value,
+        Region="Canada", Parameter="Total_System_Cost", Variable="All" and
+        Unit="$". Returns an empty DataFrame without columns when neither
+        input contains eligible costs. Inputs are not modified. When
+        include_subtotals is True, four category rows accompany each total.
+
+    Raises
+    ------
+    ValueError
+        If an eligible cost has a unit other than "$", a missing Value, or a
+        Time that cannot be converted to a number.
+
+    Notes
+    -----
+    Carbon expenditure is intentionally excluded. Aggregate operating costs
+    (Generator_Opex, Storage_Opex and Transmission_Cost), capital subtotals,
+    and weighted costs such as Weighted_Total_Capex are not added, avoiding
+    overlap and mixing annual costs with investment-period-weighted costs.
+    Storage and transmission operations are therefore included only when
+    represented by the selected fuel or variable O&M parameters.
+
+    Values are summed as supplied: no annualization, discounting, currency
+    conversion or duplicate-row removal is performed. Callers must supply
+    compatible annual costs without duplicate detail or regional subtotal
+    rows. Missing categories or years are not imputed or checked for complete
+    coverage; available eligible rows determine the output groups, including
+    when only one input contributes costs.
+    """
+    capacity_parameters = [
+        "Capital_Cost",
+        "Capital_Cost_Transmission",
+        "Other_Capacity_Costs",
+        "Other_Capacity_Costs_Transmission",
+        "Fixed_OM_Cost",
+        "Fixed_OM_Cost_Transmission",
+    ]
+    frames = []
+    for frame, parameters in [
+        (planning_results, capacity_parameters),
+        (dispatch_results, ["Variable_Cost", "Fuel_Cost"]),
+    ]:
+        if not frame.empty:
+            frames.append(frame[frame["Parameter"].isin(parameters)])
+    if not frames:
+        return pd.DataFrame()
+    costs = pd.concat(frames, ignore_index=True)
+    if costs.empty:
+        return pd.DataFrame()
+    if not costs["Unit"].eq("$").all():
+        raise ValueError("Total System Cost requires source cost values in $")
+    if costs["Value"].isna().any():
+        raise ValueError("Total System Cost contains missing source cost values")
+    costs["Time"] = pd.to_numeric(costs["Time"], errors="raise")
+    result = costs.groupby(["Model", "Scenario", "Time"], as_index=False)["Value"].sum()
+    result["Region"] = "Canada"
+    result["Parameter"] = "Total_System_Cost"
+    result["Variable"] = "All"
+    result["Unit"] = "$"
+    if include_subtotals:
+        category_parameters = {
+            "Total_System_Capital_Cost": capacity_parameters[:4],
+            "Total_Fixed_OM_Cost": capacity_parameters[4:],
+            "Total_Variable_Cost": ["Variable_Cost"],
+            "Total_Fuel_Cost": ["Fuel_Cost"],
+        }
+        groups = ["Model", "Scenario", "Time"]
+        rows = [result]
+        for parameter, sources in category_parameters.items():
+            values = (
+                costs[costs["Parameter"].isin(sources)].groupby(groups)["Value"].sum()
+            )
+            subtotal = result.copy()
+            index = pd.MultiIndex.from_frame(subtotal[groups])
+            subtotal["Value"] = values.reindex(index, fill_value=0).to_numpy()
+            subtotal["Parameter"] = parameter
+            rows.append(subtotal)
+        result = pd.concat(rows, ignore_index=True)
+    return result
+
+
 def main():
     if snakemake is None:
         raise RuntimeError("create_summary.py must be executed by Snakemake")
@@ -415,6 +523,13 @@ def main():
     planning_results = (
         pd.read_csv(planning_csv) if os.path.exists(planning_csv) else pd.DataFrame()
     )
+
+    scenario_name = getattr(snakemake.params, "scenario_name", None)
+    if scenario_name:
+        for frame in (dispatch_results, planning_results):
+            if not frame.empty:
+                frame["Scenario"] = scenario_name
+        logging.info("Using configured scenario name: %s", scenario_name)
 
     if not dispatch_results.empty:
         dispatch_results = dispatch_results[
@@ -441,8 +556,8 @@ def main():
         logging.info("Aggregating dispatch results")
         dispatch_results = (
             dispatch_results.groupby(
-                ["Scenario", "Parameter", "Variable", "Region", "Time"]
-            )
+                ["Model", "Scenario", "Parameter", "Variable", "Region", "Time", "Unit"]
+            )["Value"]
             .sum()
             .reset_index()
         )
@@ -450,8 +565,8 @@ def main():
         logging.info("Aggregating planning results")
         planning_results = (
             planning_results.groupby(
-                ["Scenario", "Parameter", "Variable", "Region", "Time"]
-            )
+                ["Model", "Scenario", "Parameter", "Variable", "Region", "Time", "Unit"]
+            )["Value"]
             .sum()
             .reset_index()
         )
@@ -479,6 +594,42 @@ def main():
     all_results = (
         pd.concat(result_frames, ignore_index=True) if result_frames else pd.DataFrame()
     )
+    system_cost = total_system_cost(
+        planning_results, dispatch_results, include_subtotals=True
+    )
+    if not system_cost.empty:
+        all_results = pd.concat([all_results, system_cost], ignore_index=True)
+        logging.info(
+            f"Added {len(system_cost)} Total System Cost rows (excluding carbon)"
+        )
+
+    # Calculate Total Capital Cost (sum of Capital_Cost and Capital_Cost_Transmission)
+    if not planning_results.empty:
+        logging.info("Calculating Total Capital Cost")
+        capital_costs = planning_results[
+            planning_results["Parameter"].isin(
+                ["Capital_Cost", "Capital_Cost_Transmission"]
+            )
+        ].copy()
+
+        if not capital_costs.empty:
+            # Group by Scenario, Region, Time and sum the values
+            total_capex = capital_costs.groupby(
+                ["Scenario", "Region", "Time"], as_index=False
+            ).agg({"Value": "sum"})
+
+            # Add the required columns
+            total_capex["Model"] = planning_results["Model"].iloc[0]
+            total_capex["Parameter"] = "Total_Capital_Cost"
+            total_capex["Variable"] = "All"
+            total_capex["Unit"] = planning_results[
+                planning_results["Parameter"] == "Capital_Cost"
+            ]["Unit"].iloc[0]  # Use unit from Capital_Cost
+
+            # Append to all_results
+            all_results = pd.concat([all_results, total_capex], ignore_index=True)
+            logging.info(f"Added {len(total_capex)} Total Capital Cost rows")
+
     # scenarios = all_results.Scenario.unique()
 
     # compare_table = (

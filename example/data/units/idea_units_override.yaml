@@ -1,0 +1,17 @@
+# Only list variables whose units should differ from the packaged defaults.
+# Enable this file using postprocess.idea_units_override in your scenario.
+# Delete exact IDEA output variable names with a list, for example:
+delete_variables:
+  - Total generation capacity|Electricity|Load Shedding
+
+# Variables names and their corresponding units (Must be valid units)
+Total generation capacity: MW
+Dispatch|Electricity: GWh
+Curtailment: GWh
+Emissions: MtCO2
+
+# Unit labels for specific IDEA variables (this will apply the unit column with the desired value)
+unit_labels:
+# Capital costs: million_CAD
+# Optional technology-specific exception:
+# Dispatch|Electricity|Wind|Onshore: GWh

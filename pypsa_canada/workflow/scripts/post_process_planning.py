@@ -56,7 +56,7 @@ output_dir = (
 
 
 # ── Configuration ──
-result_type = config.get("postprocess", {}).get("result_type", "Provincial")
+result_type = (config.get("postprocess") or {}).get("result_type", "Provincial")
 planning_reserve_cfg = (
     config.get("planning", {})
     .get("constraints", {})
