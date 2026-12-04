@@ -14,7 +14,7 @@ include = ["pypsa_canada", "pypsa_canada.workflow.postprocessing"]
 [project]
 name = "pypsa_canada"
 description="PyPSA Workflow for Canada models"
-version = "0.5.7"
+version = "0.5.8"
 requires-python = ">=3.12"
 readme = "README.md"
 authors = [

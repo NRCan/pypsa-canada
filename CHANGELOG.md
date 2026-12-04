@@ -1,3 +1,10 @@
+## 0.5.8 (2026-12-04)
+
+### Bug Fixes
+
+- Update postprocess and IDEA outputs conversion
+- Changed idea_output to track result_summary so it won't have double values
+
 ## 0.5.7 (2026-11-23)
 
 ### Bug Fixes
